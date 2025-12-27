@@ -1,36 +1,114 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# StreamAudio - YouTube Live Audio Player
+
+A lightweight, modern YouTube audio player for live streams built with Next.js 16, React 19, and TypeScript.
+
+## Features
+
+- **Audio-Only Mode**: Listen to YouTube live streams without video, saving bandwidth
+- **Clean Interface**: Modern, dark-themed UI with smooth animations
+- **Live Visualizer**: Audio visualization bars that animate while playing
+- **Playlist Management**: Add, play, and delete multiple streams
+- **Volume Control**: Easy-to-use volume slider with mute support
+- **Real-time Status**: Shows playing, paused, buffering, and error states
+- **Quick Add**: Pre-configured buttons for popular streams (Lofi Girl, Sky News)
+
+## Tech Stack
+
+- **Next.js 16** (App Router)
+- **React 19**
+- **TypeScript**
+- **Tailwind CSS 4**
+- **YouTube IFrame API**
 
 ## Getting Started
 
-First, run the development server:
+### Prerequisites
+
+- Node.js 20+ recommended
+- npm or yarn
+
+### Installation
 
 ```bash
+# Install dependencies
+npm install
+
+# Run the development server
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+
+# Build for production
+npm run build
+
+# Start production server
+npm start
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000) to view the app.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Usage
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. **Add a Stream**: Paste a YouTube live stream URL into the input field
+2. **Play/Pause**: Click the play button to start or pause the stream
+3. **Volume Control**: Use the slider to adjust volume (0-100)
+4. **Switch Streams**: Click on any stream in your playlist to switch to it
+5. **Delete Streams**: Click the trash icon to remove a stream from your playlist
 
-## Learn More
+### Quick Add Buttons
 
-To learn more about Next.js, take a look at the following resources:
+- **Lofi Girl**: Instantly add the popular Lofi Hip Hop stream
+- **Sky News**: Add Sky News live stream
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Architecture
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### Component Structure
 
-## Deploy on Vercel
+The application is built as a single-page client component with:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+- **State Management**: React hooks (`useState`, `useEffect`, `useRef`)
+- **YouTube Integration**: YouTube IFrame API loaded dynamically
+- **TypeScript Types**: Full type safety with custom interfaces
+- **Responsive Design**: Mobile-friendly layout with Tailwind CSS
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+### Key Files
+
+- `app/page.tsx` - Main application component with all functionality
+- `app/layout.tsx` - Root layout with metadata and font configuration
+- `app/globals.css` - Global styles and Tailwind configuration
+
+## Features in Detail
+
+### Audio Visualizer
+
+Animated bars that respond to the playing state, providing visual feedback without showing the video.
+
+### Hidden Player
+
+The YouTube video player is rendered off-screen (position: absolute with negative coordinates) to enable audio playback while keeping the interface clean.
+
+### Error Handling
+
+Graceful error messages for:
+- Invalid YouTube URLs
+- Restricted/unavailable videos
+- Network issues
+
+## Browser Support
+
+Works in all modern browsers that support:
+- ES6+ JavaScript
+- YouTube IFrame API
+- CSS Grid/Flexbox
+
+## Performance
+
+- **Optimized Build**: Static generation where possible
+- **Minimal Bundle**: Only necessary dependencies
+- **Fast Hydration**: React 19 performance improvements
+
+## License
+
+MIT
+
+## Contributing
+
+Feel free to submit issues and enhancement requests!

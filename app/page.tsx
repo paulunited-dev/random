@@ -1,49 +1,551 @@
+'use client';
+
+import { useState, useEffect, useRef } from 'react';
+
+interface Stream {
+  id: number;
+  title: string;
+  videoId: string;
+}
+
+interface YTPlayer {
+  loadVideoById: (videoId: string) => void;
+  playVideo: () => void;
+  pauseVideo: () => void;
+  stopVideo: () => void;
+  setVolume: (volume: number) => void;
+  isMuted: () => boolean;
+  mute: () => void;
+  unMute: () => void;
+}
+
+declare global {
+  interface Window {
+    YT: {
+      Player: new (
+        elementId: string,
+        options: {
+          height: string;
+          width: string;
+          playerVars: Record<string, number>;
+          events: {
+            onReady: (event: { target: YTPlayer }) => void;
+            onStateChange: (event: { data: number }) => void;
+            onError: (event: { data: number }) => void;
+          };
+        }
+      ) => YTPlayer;
+      PlayerState: {
+        PLAYING: number;
+        PAUSED: number;
+        BUFFERING: number;
+        ENDED: number;
+      };
+    };
+    onYouTubeIframeAPIReady: () => void;
+  }
+}
+
 export default function Home() {
+  const [streams, setStreams] = useState<Stream[]>([]);
+  const [currentStreamIndex, setCurrentStreamIndex] = useState<number>(-1);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [volume, setVolume] = useState(100);
+  const [urlInput, setUrlInput] = useState('');
+  const [error, setError] = useState('');
+  const [playerStatus, setPlayerStatus] = useState<{
+    text: string;
+    className: string;
+  }>({ text: 'Ready', className: 'text-sm text-slate-400 mb-8' });
+
+  const playerRef = useRef<YTPlayer | null>(null);
+  const isApiReadyRef = useRef(false);
+
+  useEffect(() => {
+    const tag = document.createElement('script');
+    tag.src = 'https://www.youtube.com/iframe_api';
+    const firstScriptTag = document.getElementsByTagName('script')[0];
+    firstScriptTag.parentNode?.insertBefore(tag, firstScriptTag);
+
+    window.onYouTubeIframeAPIReady = () => {
+      isApiReadyRef.current = true;
+      initPlayer();
+    };
+
+    createVisualizerBars();
+
+    return () => {
+      if (playerRef.current) {
+        playerRef.current.stopVideo();
+      }
+    };
+  }, []);
+
+  const initPlayer = () => {
+    playerRef.current = new window.YT.Player('yt-player', {
+      height: '1',
+      width: '1',
+      playerVars: {
+        playsinline: 1,
+        controls: 0,
+        disablekb: 1,
+      },
+      events: {
+        onReady: handlePlayerReady,
+        onStateChange: handlePlayerStateChange,
+        onError: handlePlayerError,
+      },
+    });
+  };
+
+  const handlePlayerReady = () => {
+    if (playerRef.current) {
+      playerRef.current.setVolume(volume);
+    }
+  };
+
+  const handlePlayerStateChange = (event: { data: number }) => {
+    if (event.data === window.YT.PlayerState.PLAYING) {
+      setIsPlaying(true);
+      setPlayerStatus({
+        text: 'Playing Live',
+        className: 'text-sm text-green-400 mb-8 font-medium animate-pulse',
+      });
+      startVisualizer();
+    } else if (event.data === window.YT.PlayerState.PAUSED) {
+      setIsPlaying(false);
+      setPlayerStatus({
+        text: 'Paused',
+        className: 'text-sm text-slate-400 mb-8',
+      });
+      stopVisualizer();
+    } else if (event.data === window.YT.PlayerState.BUFFERING) {
+      setPlayerStatus({
+        text: 'Buffering...',
+        className: 'text-sm text-yellow-400 mb-8',
+      });
+    } else if (event.data === window.YT.PlayerState.ENDED) {
+      setIsPlaying(false);
+      setPlayerStatus({
+        text: 'Stream Ended',
+        className: 'text-sm text-red-400 mb-8',
+      });
+      stopVisualizer();
+    }
+  };
+
+  const handlePlayerError = (event: { data: number }) => {
+    console.error('Player Error:', event.data);
+    setPlayerStatus({
+      text: 'Error playing stream (Restricted?)',
+      className: 'text-sm text-red-500 mb-8',
+    });
+    stopVisualizer();
+  };
+
+  const extractVideoID = (url: string): string | false => {
+    const regExp = /^.*((youtu.be\/)|(v\/)|(\/u\/\w\/)|(embed\/)|(watch\?))\??v?=?([^#&?]*).*/;
+    const match = url.match(regExp);
+    return match && match[7].length === 11 ? match[7] : false;
+  };
+
+  const addStream = () => {
+    const url = urlInput.trim();
+    if (!url) return;
+
+    const videoId = extractVideoID(url);
+    if (!videoId) {
+      setError('Invalid YouTube URL');
+      return;
+    }
+
+    const streamCount = streams.length + 1;
+    const newStream: Stream = {
+      id: Date.now(),
+      title: `Live Stream ${streamCount} (${videoId})`,
+      videoId: videoId,
+    };
+
+    const updatedStreams = [...streams, newStream];
+    setStreams(updatedStreams);
+    setUrlInput('');
+    setError('');
+
+    if (updatedStreams.length === 1) {
+      playStream(0, updatedStreams);
+    }
+  };
+
+  const playStream = (index: number, streamsList = streams) => {
+    if (index < 0 || index >= streamsList.length) return;
+
+    setCurrentStreamIndex(index);
+    const stream = streamsList[index];
+
+    if (playerRef.current && playerRef.current.loadVideoById) {
+      playerRef.current.loadVideoById(stream.videoId);
+    }
+  };
+
+  const deleteStream = (id: number, event: React.MouseEvent) => {
+    event.stopPropagation();
+    const index = streams.findIndex((s) => s.id === id);
+    if (index === -1) return;
+
+    const updatedStreams = streams.filter((s) => s.id !== id);
+    setStreams(updatedStreams);
+
+    if (index === currentStreamIndex) {
+      if (updatedStreams.length > 0) {
+        const newIndex = index >= updatedStreams.length ? updatedStreams.length - 1 : index;
+        playStream(newIndex, updatedStreams);
+      } else {
+        if (playerRef.current) {
+          playerRef.current.stopVideo();
+        }
+        setCurrentStreamIndex(-1);
+      }
+    } else if (index < currentStreamIndex) {
+      setCurrentStreamIndex((prev) => prev - 1);
+    }
+  };
+
+  const togglePlayPause = () => {
+    if (!playerRef.current) return;
+    if (isPlaying) {
+      playerRef.current.pauseVideo();
+    } else {
+      playerRef.current.playVideo();
+    }
+  };
+
+  const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = Number(e.target.value);
+    setVolume(val);
+    if (playerRef.current) {
+      playerRef.current.setVolume(val);
+      if (val === 0) {
+        if (!playerRef.current.isMuted()) playerRef.current.mute();
+      } else {
+        if (playerRef.current.isMuted()) playerRef.current.unMute();
+      }
+    }
+  };
+
+  const createVisualizerBars = () => {
+    const visualizer = document.getElementById('visualizer');
+    if (!visualizer) return;
+
+    visualizer.innerHTML = '';
+    const barCount = 12;
+    for (let i = 0; i < barCount; i++) {
+      const bar = document.createElement('div');
+      bar.className = 'w-1.5 bg-blue-400 rounded-full visualizer-bar';
+      const h = Math.floor(Math.random() * 40) + 30;
+      bar.style.height = `${h}%`;
+      bar.style.animationDuration = `${0.5 + Math.random() * 0.5}s`;
+      bar.style.animationPlayState = 'paused';
+      visualizer.appendChild(bar);
+    }
+  };
+
+  const startVisualizer = () => {
+    const visualizer = document.getElementById('visualizer');
+    if (!visualizer) return;
+    visualizer.classList.remove('opacity-50');
+    visualizer.classList.add('opacity-100');
+    const bars = document.querySelectorAll('.visualizer-bar');
+    bars.forEach((bar) => {
+      (bar as HTMLElement).style.animationPlayState = 'running';
+    });
+  };
+
+  const stopVisualizer = () => {
+    const visualizer = document.getElementById('visualizer');
+    if (!visualizer) return;
+    visualizer.classList.remove('opacity-100');
+    visualizer.classList.add('opacity-50');
+    const bars = document.querySelectorAll('.visualizer-bar');
+    bars.forEach((bar) => {
+      (bar as HTMLElement).style.animationPlayState = 'paused';
+    });
+  };
+
+  const addLofi = () => {
+    setUrlInput('https://www.youtube.com/watch?v=jfKfPfyJRdk');
+    setTimeout(() => addStream(), 100);
+  };
+
+  const addNews = () => {
+    setUrlInput('https://www.youtube.com/watch?v=9Auq9mYxFEE');
+    setTimeout(() => addStream(), 100);
+  };
+
+  const currentStream = currentStreamIndex >= 0 ? streams[currentStreamIndex] : null;
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-center gap-8 py-32 px-16 bg-white dark:bg-black">
-        <svg
-          viewBox="0 0 69 26"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-          className="fill-black dark:fill-white"
-        >
-          <path d="M13.7917 24.3604C12.4622 25.3549 10.7895 25.8884 8.82032 25.8884C6.66971 25.8884 4.87412 25.3543 3.47587 24.3604H13.7917Z"></path>
-          <path d="M27.8204 24.3604C26.802 25.2894 25.534 25.8884 24.1756 25.8884C22.4188 25.8884 21.02 25.339 20.108 24.3604H27.8204Z"></path>
-          <path d="M44.5726 24.3604C43.0194 25.3511 41.0762 25.8884 38.8367 25.8884C36.5972 25.8884 34.6541 25.3511 33.1008 24.3604H44.5726Z"></path>
-          <path d="M6.10452 21.7838C6.64469 22.5408 7.32257 23.0964 8.12748 23.4234H2.40008C1.94592 22.9414 1.55318 22.3936 1.22435 21.7838H6.10452Z"></path>
-          <path d="M15.9753 21.7838C15.6457 22.3936 15.2602 22.9415 14.8213 23.4234H11.8608C12.7015 23.0973 13.4264 22.543 14.0227 21.7838H15.9753Z"></path>
-          <path d="M23.2016 21.7838C23.3205 22.5267 23.6272 23.0906 24.0875 23.4234H19.4507C19.2008 22.9377 19.0348 22.3887 18.9611 21.7838H23.2016Z"></path>
-          <path d="M29.6415 21.7838C29.3929 22.3649 29.0672 22.9198 28.6798 23.4234H26.2913C26.809 23.0921 27.2884 22.5303 27.6965 21.7838H29.6415Z"></path>
-          <path d="M34.7756 21.7838C35.1876 22.498 35.7076 23.0447 36.3327 23.4234H31.8901C31.3725 22.9406 30.9182 22.3925 30.5327 21.7838H34.7756Z"></path>
-          <path d="M47.1403 21.7838C46.7548 22.3925 46.3005 22.9406 45.7829 23.4234H41.3477C41.9765 23.0447 42.5011 22.4979 42.9178 21.7838H47.1403Z"></path>
-          <path d="M4.97293 19.2072C5.1237 19.8073 5.31836 20.3552 5.55486 20.8468H0.788749C0.585257 20.3346 0.420002 19.7875 0.293988 19.2072H4.97293Z"></path>
-          <path d="M16.9458 19.2072C16.8042 19.7876 16.6278 20.3347 16.4179 20.8468H14.6376C14.9063 20.3562 15.1356 19.8083 15.3244 19.2072H16.9458Z"></path>
-          <path d="M23.146 20.8468H18.9172V19.2072H23.146V20.8468Z"></path>
-          <path d="M33.879 19.2072C33.9937 19.8097 34.1454 20.3562 34.3337 20.8468H30.0171C30.0067 20.8251 29.9961 20.8035 29.9859 20.7817C29.9802 20.8034 29.9741 20.8251 29.9682 20.8468H28.1326C28.3289 20.3505 28.4984 19.8012 28.6354 19.2072H33.879Z"></path>
-          <path d="M48.2582 19.2072C48.1017 19.7867 47.8998 20.3339 47.6561 20.8468H43.3651C43.5558 20.3562 43.71 19.8097 43.8264 19.2072H48.2582Z"></path>
-          <path d="M4.61127 16.6306C4.63883 17.207 4.69545 17.7543 4.78 18.2703H0.128844C0.056725 17.7466 0.0134713 17.1997 0 16.6306H4.61127Z"></path>
-          <path d="M17.2781 17.2464C17.2423 17.5969 17.1958 17.9383 17.1392 18.2703H15.5758C15.6704 17.8506 15.7479 17.4096 15.8073 16.9484L17.2781 17.2464Z"></path>
-          <path d="M23.146 18.2703H18.9172V16.6306H23.146V18.2703Z"></path>
-          <path d="M33.6225 16.6306C33.6374 17.2111 33.6755 17.7576 33.7361 18.2703H28.8183C28.902 17.7493 28.9618 17.2012 28.9946 16.6306H33.6225Z"></path>
-          <path d="M48.643 16.6306C48.6191 17.199 48.5595 17.7459 48.4664 18.2703H43.9719C44.0335 17.7576 44.072 17.211 44.0873 16.6306H48.643Z"></path>
-          <path d="M23.146 6.89115H28.9193V8.56739H23.146V15.6937H18.9172V8.56739H15.8592L16.4324 14.49L14.9983 14.6762C14.0055 9.75933 13.1963 8.00865 9.8132 7.85966C6.45181 7.85968 4.61542 10.5441 4.592 15.6937H0.00268892C0.175472 9.48821 3.32011 6.14613 8.93079 6.14613C9.77653 6.14614 10.7326 6.25781 11.8725 6.51853C13.152 6.78855 14.2702 6.89115 15.697 6.89115C19.7286 6.89112 21.3074 4.20914 22.0796 0H23.146V6.89115Z"></path>
-          <path d="M38.8367 6.14613C44.6383 6.14616 48.4971 9.86614 48.6497 15.6937H44.092C44.0101 10.6034 42.1785 7.97132 38.8367 7.97128C35.5308 7.97128 33.6998 10.6034 33.618 15.6937H29.0235C29.1761 9.86611 33.0351 6.14613 38.8367 6.14613Z"></path>
-          <path
-            fillRule="evenodd"
-            clipRule="evenodd"
-            d="M58.5142 19.14C59.5559 19.14 60.9024 19.5091 60.9532 22.5701H58.3236C57.7138 22.5701 57.3201 22.734 57.3709 23.3763C57.5233 25.2074 57.9934 25.385 58.6413 25.385C59.3145 25.385 59.937 25.18 60.2545 23.9229C60.28 23.8546 60.4706 23.8545 60.5468 23.8545C60.6103 23.8545 60.8389 23.8546 60.8135 23.9229C60.4197 25.6993 59.6702 26 58.6413 26C57.5996 26 55.9862 25.631 55.9862 22.5701C55.9862 19.4954 57.536 19.14 58.5142 19.14ZM58.5142 19.5773C57.9044 19.5773 57.4217 19.9736 57.3455 22.0917H59.5813C59.5051 19.9737 59.1367 19.5773 58.5142 19.5773Z"
-          ></path>
-          <path d="M63.258 19.2631C63.3215 19.2631 63.3342 19.4543 63.3342 19.509C63.3342 19.55 63.3216 19.7276 63.258 19.7276C62.6737 19.7276 62.7118 20.083 62.8262 20.5066C62.9913 21.1899 63.5121 22.9663 63.6137 23.4309C63.6391 23.5676 63.7662 23.5539 63.817 23.4309L65.0238 20.1786C65.0365 20.124 65.1763 20.124 65.2525 20.124C65.3287 20.124 65.4685 20.124 65.4939 20.1786L66.6625 23.4309C66.7006 23.5539 66.8404 23.5539 66.8658 23.4309L67.6661 20.5203C67.7931 20.083 67.8186 19.7276 67.2342 19.7276C67.1834 19.7276 67.1707 19.5773 67.1707 19.509C67.1707 19.427 67.1834 19.2631 67.2342 19.2631H68.9238C68.9746 19.2631 69 19.427 69 19.509C69 19.5773 68.9746 19.7276 68.9238 19.7276C68.3903 19.7276 68.2378 20.1239 68.1235 20.5339C67.9965 20.9438 66.5613 25.8484 66.5482 25.9043C66.5228 25.959 66.4339 25.959 66.3704 25.959C66.3069 25.959 66.2179 25.9317 66.2052 25.9043C66.1036 25.426 65.0619 22.6247 64.9222 22.1054C64.9095 21.9824 64.7443 21.9824 64.7062 22.1191C64.6554 22.2286 63.3347 25.8485 63.3216 25.9043C63.3089 25.959 63.2326 25.959 63.1564 25.959C63.0802 25.959 63.004 25.959 62.9786 25.9043L61.4033 20.5339C61.2763 20.0693 61.1111 19.7276 60.5649 19.7276C60.5268 19.7276 60.5014 19.591 60.5014 19.509C60.5014 19.4133 60.5268 19.2631 60.5649 19.2631H63.258Z"></path>
-          <path d="M53.2441 19.1264C54.0064 19.1264 55.2766 19.3724 55.2766 21.2718V24.5105C55.2766 24.9204 55.3275 25.3167 55.8991 25.3167C55.9499 25.3167 55.9627 25.4807 55.9627 25.549C55.9627 25.631 55.9499 25.795 55.8991 25.795H53.2823C53.2441 25.795 53.2187 25.6584 53.2187 25.5627C53.2187 25.4671 53.2314 25.3167 53.2823 25.3167C53.8666 25.3167 53.892 24.9204 53.892 24.5105V21.5178C53.892 19.9053 53.4347 19.8507 53.0536 19.8507C52.4184 19.8507 52.2024 20.3699 52.0119 20.7525V24.5105C52.0119 24.9341 52.0627 25.3167 52.6598 25.3167C52.7106 25.3167 52.7233 25.508 52.7233 25.549C52.7233 25.6037 52.6979 25.795 52.6598 25.795H49.8777C49.8269 25.795 49.8015 25.6583 49.8015 25.549C49.8015 25.4671 49.8269 25.3168 49.8777 25.3167C50.6526 25.3167 50.7034 24.9068 50.7034 24.5105V20.5476C50.7034 20.0693 50.5764 19.7413 49.8777 19.7413C49.8269 19.7413 49.8015 19.6047 49.8015 19.4954C49.8015 19.3861 49.8269 19.2631 49.8777 19.2631H51.6308C51.8213 19.2631 51.9611 19.3314 51.9992 19.673C52.0119 19.7687 52.0754 19.796 52.1389 19.7276C52.3422 19.4817 52.6598 19.1264 53.2441 19.1264Z"></path>
-          <path d="M48.0394 25.9621H46.8V24.629H48.0394V25.9621Z"></path>
-        </svg>
-        <div className="flex flex-col items-center text-center">
-          <h1 className="max-w-xs text-2xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            Ready for your first task
+    <div className="min-h-screen bg-slate-900 text-slate-200 flex flex-col font-sans">
+      <style jsx>{`
+        @keyframes bounce {
+          0%,
+          100% {
+            height: 10%;
+          }
+          50% {
+            height: 100%;
+          }
+        }
+        .visualizer-bar {
+          animation: bounce 1s infinite ease-in-out;
+        }
+        #yt-player-container {
+          position: absolute;
+          top: -9999px;
+          left: -9999px;
+          width: 1px;
+          height: 1px;
+          opacity: 0;
+          pointer-events: none;
+          overflow: hidden;
+        }
+      `}</style>
+
+      {/* Header */}
+      <header className="p-6 border-b border-slate-700 bg-slate-800/50 backdrop-blur-md sticky top-0 z-10">
+        <div className="max-w-3xl mx-auto flex justify-between items-center">
+          <h1 className="text-2xl font-bold bg-gradient-to-r from-blue-400 to-emerald-400 bg-clip-text text-transparent">
+            StreamAudio
           </h1>
+          <div className="text-xs text-slate-400 font-mono">Audio Mode</div>
         </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-grow p-6 w-full max-w-3xl mx-auto flex flex-col gap-8">
+        {/* Input Section */}
+        <section className="bg-slate-800 rounded-xl p-6 shadow-lg border border-slate-700">
+          <label htmlFor="url-input" className="block text-sm font-medium text-slate-400 mb-2">
+            Add YouTube Live Stream URL
+          </label>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              id="url-input"
+              value={urlInput}
+              onChange={(e) => setUrlInput(e.target.value)}
+              onKeyPress={(e) => e.key === 'Enter' && addStream()}
+              className="flex-grow bg-slate-900 border border-slate-600 rounded-lg px-4 py-2 text-white focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors placeholder-slate-600"
+              placeholder="https://www.youtube.com/watch?v=..."
+            />
+            <button
+              onClick={addStream}
+              className="bg-blue-600 hover:bg-blue-500 text-white px-6 py-2 rounded-lg font-medium transition-colors cursor-pointer"
+            >
+              Add
+            </button>
+          </div>
+          {error && <p className="text-red-400 text-sm mt-2">{error}</p>}
+          <div className="mt-4 flex gap-2 text-xs text-slate-400">
+            <span>Try:</span>
+            <button onClick={addLofi} className="text-blue-400 hover:text-blue-300 underline cursor-pointer">
+              Lofi Girl
+            </button>
+            <span>|</span>
+            <button onClick={addNews} className="text-blue-400 hover:text-blue-300 underline cursor-pointer">
+              Sky News
+            </button>
+          </div>
+        </section>
+
+        {/* Player Display */}
+        {currentStream && (
+          <section className="bg-slate-800 rounded-xl p-8 shadow-xl border border-slate-700 text-center relative overflow-hidden">
+            <div className="absolute inset-0 bg-blue-500/5 pointer-events-none" />
+
+            <div className="relative z-10">
+              <h2 className="text-xl font-semibold text-white mb-1 truncate">{currentStream.title}</h2>
+              <p className={playerStatus.className}>{playerStatus.text}</p>
+
+              {/* Audio Visualizer */}
+              <div id="visualizer" className="h-16 flex justify-center items-center gap-1 mb-8 opacity-50" />
+
+              {/* Controls */}
+              <div className="flex flex-col gap-6 items-center">
+                <div className="flex items-center gap-6">
+                  <button
+                    onClick={togglePlayPause}
+                    className="w-16 h-16 flex items-center justify-center bg-blue-600 hover:bg-blue-500 rounded-full text-white shadow-lg shadow-blue-900/50 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {isPlaying ? (
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        className="h-8 w-8"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z"
+                        />
+                      </svg>
+                    ) : (
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        className="h-8 w-8 ml-1"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"
+                        />
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+                        />
+                      </svg>
+                    )}
+                  </button>
+                </div>
+
+                {/* Volume Control */}
+                <div className="w-full max-w-xs flex items-center gap-3 text-slate-400">
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    className="h-5 w-5"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"
+                    />
+                  </svg>
+                  <input
+                    type="range"
+                    id="volume-slider"
+                    min="0"
+                    max="100"
+                    value={volume}
+                    onChange={handleVolumeChange}
+                    className="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-blue-500"
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Playlist */}
+        <section className="flex-grow">
+          <h3 className="text-lg font-semibold text-slate-300 mb-4 border-b border-slate-700 pb-2">
+            Your Streams
+          </h3>
+          <div className="space-y-2">
+            {streams.length === 0 ? (
+              <div className="text-center py-10 text-slate-500 bg-slate-800/30 rounded-lg border border-dashed border-slate-700">
+                <p>No streams added yet.</p>
+              </div>
+            ) : (
+              streams.map((stream, index) => {
+                const isActive = index === currentStreamIndex;
+                return (
+                  <div
+                    key={stream.id}
+                    onClick={() => playStream(index)}
+                    className={`flex justify-between items-center p-3 rounded-lg border cursor-pointer transition-all ${
+                      isActive
+                        ? 'bg-blue-900/30 border-blue-500/50 shadow-md'
+                        : 'bg-slate-800 border-slate-700 hover:border-slate-600 hover:bg-slate-750'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 overflow-hidden">
+                      <div
+                        className={`flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center ${
+                          isActive ? 'bg-blue-500 text-white' : 'bg-slate-700 text-slate-400'
+                        }`}
+                      >
+                        {isActive ? (
+                          <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            className="h-4 w-4 animate-pulse"
+                            viewBox="0 0 20 20"
+                            fill="currentColor"
+                          >
+                            <path
+                              fillRule="evenodd"
+                              d="M9.383 3.076A1 1 0 0110 4v12a1 1 0 01-1.707.707L4.586 13H2a1 1 0 01-1-1V8a1 1 0 011-1h2.586l3.707-3.707a1 1 0 011.09-.217zM14.657 2.929a1 1 0 011.414 0A9.972 9.972 0 0119 10a9.972 9.972 0 01-2.929 7.071 1 1 0 01-1.414-1.414A7.971 7.971 0 0017 10c0-2.21-.894-4.208-2.343-5.657a1 1 0 010-1.414zm-2.829 2.828a1 1 0 011.415 0A5.983 5.983 0 0115 10a5.984 5.984 0 01-1.757 4.243 1 1 0 01-1.415-1.415A3.984 3.984 0 0013 10a3.983 3.983 0 00-1.172-2.828 1 1 0 010-1.414z"
+                              clipRule="evenodd"
+                            />
+                          </svg>
+                        ) : (
+                          <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            className="h-4 w-4"
+                            viewBox="0 0 20 20"
+                            fill="currentColor"
+                          >
+                            <path
+                              fillRule="evenodd"
+                              d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z"
+                              clipRule="evenodd"
+                            />
+                          </svg>
+                        )}
+                      </div>
+                      <span
+                        className={`truncate text-sm font-medium ${
+                          isActive ? 'text-blue-300' : 'text-slate-300'
+                        }`}
+                      >
+                        {stream.title}
+                      </span>
+                    </div>
+                    <button
+                      onClick={(e) => deleteStream(stream.id, e)}
+                      className="text-slate-500 hover:text-red-400 p-2 rounded hover:bg-slate-700 transition-colors"
+                    >
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        className="h-4 w-4"
+                        viewBox="0 0 20 20"
+                        fill="currentColor"
+                      >
+                        <path
+                          fillRule="evenodd"
+                          d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z"
+                          clipRule="evenodd"
+                        />
+                      </svg>
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
       </main>
+
+      {/* Footer */}
+      <footer className="p-6 text-center text-slate-500 text-sm border-t border-slate-800">
+        <p>StreamAudio &copy; 2025 - Lightweight YouTube Audio Player</p>
+      </footer>
+
+      {/* Hidden YouTube Player Container */}
+      <div id="yt-player-container">
+        <div id="yt-player" />
+      </div>
     </div>
   );
 }
